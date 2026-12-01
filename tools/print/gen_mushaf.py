@@ -286,7 +286,7 @@ def render_page(data, page, images_dir):
         w, h = x2 - x1, y2 - y1
         cy = y1 + h / 2
         # the page script sets the words of a run side by side and moves the highlight with its word
-        geo = f'data-x1="{e["dx1"]:.1f}" data-x2="{e["dx2"]:.1f}" data-run="{e["run"]}" y="{cy:.1f}"'
+        geo = f'data-x1="{e["dx1"]:.1f}" data-x2="{e["dx2"]:.1f}" data-run="{e["run"]}" data-ln="{e["line"]}" y="{cy:.1f}"'
         geo += (' data-er="1"' if e["edges"][0] else "") + (' data-el="1"' if e["edges"][1] else "")
         if e["nid"]:
             fill = ATTR_FILL if data.name_info[e["nid"]]["kind"] == "attribute" else NAME_FILL
@@ -433,7 +433,7 @@ function layoutPage(svg) {
   for (const top of Array.from(svg.querySelectorAll('text.top'))) {
     const under = top.previousElementSibling, fb = top.nextElementSibling;
     if (sameDrawing(under.textContent, top.textContent)) { fb.remove(); continue; }
-    for (const name of ['data-x1', 'data-x2', 'data-run', 'data-er', 'data-el', 'data-nm']) if (under.hasAttribute(name)) fb.setAttribute(name, under.getAttribute(name));
+    for (const name of ['data-x1', 'data-x2', 'data-run', 'data-ln', 'data-er', 'data-el', 'data-nm']) if (under.hasAttribute(name)) fb.setAttribute(name, under.getAttribute(name));
     fb.classList.remove('fb');
     under.remove(); top.remove();
     document.body.dataset.fallbacks = (+(document.body.dataset.fallbacks || 0) + 1);
@@ -450,10 +450,9 @@ function layoutPage(svg) {
   pctx.font = '100px Uthmanic';
   for (const t of texts) {
     t.setAttribute('font-size', '100');
-    // the box of a word on the page is the box of its ink: centre the ink of the text in it
     const ink = pctx.measureText(t.textContent);
-    const d = { t, w: Math.max(t.getBBox().width, 1), x1: +t.dataset.x1, x2: +t.dataset.x2,
-                cy: +t.getAttribute('y'), rise: (ink.actualBoundingBoxAscent - ink.actualBoundingBoxDescent) / 2 };
+    const d = { t, w: Math.max(t.getBBox().width, 1), x1: +t.dataset.x1, x2: +t.dataset.x2, line: t.dataset.ln,
+                cy: +t.getAttribute('y'), asc: ink.actualBoundingBoxAscent, desc: ink.actualBoundingBoxDescent };
     if (!runs.has(t.dataset.run)) runs.set(t.dataset.run, []);
     runs.get(t.dataset.run).push(d);
   }
@@ -469,6 +468,22 @@ function layoutPage(svg) {
   let total = 0, seen = 0, ps = sorted[0].ratio;
   for (const r of sorted) total += r.nat;
   for (const r of sorted) { seen += r.nat; ps = r.ratio; if (seen >= total * FONT_QUANTILE) break; }
+  // The box of a word on the page is the box of its ink, so centring the ink of the text in it
+  // tells where the baseline of the word is. The text font does not draw the marks at the height
+  // the calligrapher does (a kasratan hangs lower, stacked marks rise higher), which lifts or drops
+  // single words; all the words of a line are therefore put on one baseline, the median of theirs.
+  const lines = new Map();
+  for (const r of list) for (const d of r.words) {
+    d.base = d.cy + (d.asc - d.desc) / 2 * ps;
+    if (!lines.has(d.line)) lines.set(d.line, []);
+    lines.get(d.line).push(d);
+  }
+  for (const words of lines.values()) {
+    const bases = words.map(d => d.base).sort((a, b) => a - b);
+    const m = bases.length >> 1;
+    const base = bases.length % 2 ? bases[m] : (bases[m - 1] + bases[m]) / 2;
+    for (const d of words) d.base = base;
+  }
   for (const r of list) {
     const n = r.words.length;
     let s = Math.min(Math.max(r.ratio / ps, MIN_STRETCH), MAX_STRETCH) * ps;
@@ -488,7 +503,7 @@ function layoutPage(svg) {
       d.t.setAttribute('textLength', L.toFixed(1));
       d.t.setAttribute('lengthAdjust', 'spacingAndGlyphs');
       d.t.setAttribute('x', left.toFixed(1));
-      d.t.setAttribute('y', (d.cy + d.rise * ps).toFixed(1));
+      d.t.setAttribute('y', d.base.toFixed(1));
       const top = d.t.nextElementSibling;
       if (top && top.classList.contains('top')) {
         for (const name of ['font-size', 'textLength', 'lengthAdjust', 'x', 'y']) top.setAttribute(name, d.t.getAttribute(name));
@@ -497,6 +512,8 @@ function layoutPage(svg) {
         const mark = document.getElementById(d.t.dataset.nm);
         mark.setAttribute('x', (left - 3).toFixed(1));
         mark.setAttribute('width', (L + 6).toFixed(1));
+        mark.setAttribute('y', (d.base - d.asc * ps - 3).toFixed(1));
+        mark.setAttribute('height', ((d.asc + d.desc) * ps + 6).toFixed(1));
       }
       if (i + 1 < n) right = left - (d.x1 - r.words[i + 1].x2) - extra;
     }

@@ -355,7 +355,7 @@ class TajweedDrawHelper @Inject constructor(
       val target = RectF()
       matrix.mapRect(target, targets[index])
       target.offset(padX, padY)
-      measure(word, glyph.position, target, pageData.runs[index], textPaint, night)?.let { measured.add(it) }
+      measure(word, glyph, target, pageData.runs[index], textPaint, night)?.let { measured.add(it) }
     }
     if (measured.isNotEmpty()) {
       val pageScale = layoutRuns(measured)
@@ -366,7 +366,12 @@ class TajweedDrawHelper @Inject constructor(
       if (matrix.invert(toPage)) {
         val placed = HashMap<GlyphPosition, RectF>(measured.size * 2)
         for (item in measured) {
-          val rect = RectF(item.left, item.target.top, item.left + item.inkBounds.width() * item.scaleX, item.target.bottom)
+          val rect = RectF(
+            item.left,
+            item.baseline + item.inkBounds.top * pageScale,
+            item.left + item.inkBounds.width() * item.scaleX,
+            item.baseline + item.inkBounds.bottom * pageScale
+          )
           rect.offset(-padX, -padY)
           toPage.mapRect(rect)
           placed[item.position] = rect
@@ -433,6 +438,18 @@ class TajweedDrawHelper @Inject constructor(
         }
       }
     }
+
+    // The box of a word on the page is the box of its ink, so centring the ink of the text in it
+    // tells where the baseline of the word is. The text font does not draw the marks at the height
+    // the calligrapher does (a kasratan hangs lower, stacked marks rise higher), which lifts or
+    // drops single words; all the words of a line are therefore put on one baseline, the median of
+    // theirs.
+    for (words in measured.groupBy { it.line }.values) {
+      val own = words.map { it.target.centerY() - pageScale * (it.inkBounds.top + it.inkBounds.bottom) / 2f }.sorted()
+      val middle = own.size / 2
+      val baseline = if (own.size % 2 == 1) own[middle] else (own[middle - 1] + own[middle]) / 2f
+      for (word in words) word.baseline = baseline
+    }
     return pageScale
   }
 
@@ -467,11 +484,13 @@ class TajweedDrawHelper @Inject constructor(
     val inkBounds: Rect,
     /** The box of the word on the page, in view pixels. */
     val target: RectF,
+    val line: Int,
     val run: Run
   ) {
-    /** Set by [layoutRuns]: the left edge of the ink and its horizontal scale, in view pixels. */
+    /** Set by [layoutRuns]: the left edge of the ink, its horizontal scale and its baseline, in view pixels. */
     var left = 0f
     var scaleX = 1f
+    var baseline = 0f
   }
 
   private fun isMark(ch: Char): Boolean {
@@ -483,7 +502,7 @@ class TajweedDrawHelper @Inject constructor(
 
   private fun measure(
     word: TajweedWord,
-    position: GlyphPosition,
+    glyph: GlyphRect,
     target: RectF,
     run: Run,
     textPaint: TextPaint,
@@ -555,18 +574,17 @@ class TajweedDrawHelper @Inject constructor(
       .setTextDirection(TextDirectionHeuristics.RTL)
       .setIncludePad(false)
       .build()
-    return MeasuredWord(position, layout, overlays, inkBounds, target, run)
+    return MeasuredWord(glyph.position, layout, overlays, inkBounds, target, glyph.line, run)
   }
 
   private fun drawMeasured(canvas: Canvas, item: MeasuredWord, scaleY: Float, textPaint: TextPaint) {
     val layout = item.layout
     val inkBounds = item.inkBounds
-    val target = item.target
     val lineLeft = layout.getLineLeft(0)
     val baseline = layout.getLineBaseline(0).toFloat()
     val scaleX = item.scaleX
     val translateX = item.left - scaleX * (lineLeft + inkBounds.left)
-    val translateY = target.centerY() - scaleY * (baseline + (inkBounds.top + inkBounds.bottom) / 2f)
+    val translateY = item.baseline - scaleY * baseline
     canvas.save()
     canvas.translate(translateX, translateY)
     canvas.scale(scaleX, scaleY)

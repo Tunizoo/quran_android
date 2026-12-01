@@ -42,8 +42,12 @@ python tools/print/gen_mushaf.py --pages <dir with page001.png> --fonts <dir wit
   together in the room of their boxes: one horizontal stretch for the run, at most 1.06× of the
   page font size, and the room that is left goes between the words (up to 0.3 em per gap before the
   run is stretched further). The page font size is the box/text ratio below which lies a quarter of
-  the text, so only the densest runs are squeezed. Vertically the ink of each word is centred in
-  its box. The highlight of a divine name moves with its word.
+  the text, so only the densest runs are squeezed. The highlight of a divine name moves with its
+  word.
+- Vertically, centring the ink of a word in its box tells where its baseline is; all the words of
+  a line are put on the median of these baselines. (The text font does not draw the marks at the
+  height the calligrapher does, so words centred one by one were lifted above the line or dropped
+  below it.)
 - Where the boxes of two neighbouring words overlap (the calligrapher lets a letter reach over the
   next word), the overlap is split in the middle before the run is measured.
 - Colours only change between glyph clusters (a letter with its marks), otherwise the browser

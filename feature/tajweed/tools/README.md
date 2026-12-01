@@ -61,6 +61,12 @@ size, and the room that is left goes between its words; only when that would add
 per gap is the run stretched further. The page font size is the box/text ratio below which lies a
 quarter of the text of the page, so only the densest runs are squeezed.
 
+Vertically, centring the ink of a word in its glyph box tells where its baseline is, but the text
+font does not draw the marks at the height the calligrapher does (a kasratan hangs lower, stacked
+marks rise higher), so a word centred on its own could sit up to 17 px (of a 1260 px page) above
+or below its neighbours: «أُمَّةٖ» in 13:30. All the words of a line are put on one baseline, the
+median of theirs.
+
 A word is therefore not always exactly on its glyph rectangle. The app records where each word is
 drawn in `GlyphPlacements` (`common/glyphbounds`); the highlights of the divine names and the
 covers of the memorization mode read it, for drawing and for hit tests.
