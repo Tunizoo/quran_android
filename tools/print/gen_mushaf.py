@@ -218,6 +218,76 @@ def assign_runs(entries, anchors):
             words, anchor_right = [], True
 
 
+def ink_peak(profile, around=None, window=None):
+    """
+    Row of the ink peak of a row profile: the centre of the rows next to the fullest row that hold
+    at least 80 % of its ink. With `around` and `window`, the fullest row is looked for near there.
+    """
+    lo, hi = 0, len(profile)
+    if around is not None:
+        lo, hi = max(0, int(around - window)), min(len(profile), int(around + window) + 2)
+    if hi <= lo:
+        return None
+    centre = max(range(lo, hi), key=profile.__getitem__)
+    top = profile[centre]
+    if top <= 0:
+        return None
+    rows = [i for i in range(max(0, centre - 6), min(len(profile), centre + 7)) if profile[i] >= 0.8 * top]
+    return sum(i * profile[i] for i in rows) / sum(profile[i] for i in rows)
+
+
+def median(values):
+    values = sorted(values)
+    middle = len(values) // 2
+    return values[middle] if len(values) % 2 else (values[middle - 1] + values[middle]) / 2
+
+
+def stroke_rows(image_path, entries):
+    """
+    {line: row of the baseline strokes in the page image}.
+
+    The baseline of a line of Arabic text is the row with the most ink: the strokes that join the
+    letters. It is measured in the boxes of the words of the line. In the mushaf the lines of a page
+    are evenly spaced (the measured rows are within 1.5 px of a regular grid for 99 % of the lines),
+    which is used to catch a wrong peak, e.g. the frame of a sura header next to the line.
+    """
+    from PIL import Image
+    alpha = Image.open(image_path).convert("RGBA").getchannel("A")
+    lines = {}
+    for e in entries:
+        lines.setdefault(e["line"], []).append(e)
+    profiles, rows = {}, {}
+    for line, words in lines.items():
+        top = max(0, min(e["y1"] for e in words) - 12)
+        bottom = min(alpha.height, max(e["y2"] for e in words) + 12)
+        profile = [0.0] * (bottom - top)
+        for e in words:
+            # mean ink of each row of the box, times its width
+            column = alpha.crop((e["x1"], top, e["x2"], bottom)).resize((1, bottom - top), Image.BOX)
+            for i, value in enumerate(column.getdata()):
+                profile[i] += value * (e["x2"] - e["x1"])
+        profiles[line] = (top, profile)
+        peak = ink_peak(profile)
+        if peak is not None:
+            rows[line] = top + peak
+    order = sorted(rows)
+    if len(order) >= 3:
+        step = median((rows[b] - rows[a]) / (b - a) for i, a in enumerate(order) for b in order[i + 1:])
+        first = median(rows[line] - step * line for line in order)
+        for line, (top, profile) in profiles.items():
+            expected = first + step * line
+            if line in rows and abs(rows[line] - expected) <= GRID_TOLERANCE:
+                continue
+            peak = ink_peak(profile, expected - top, GRID_TOLERANCE)
+            near = peak is not None and abs(top + peak - expected) <= GRID_TOLERANCE
+            rows[line] = top + peak if near else expected
+    return rows
+
+
+# a measured baseline further than this (px) from the regular grid of the page is not believed
+GRID_TOLERANCE = 3
+
+
 class Data:
     def __init__(self, gharib_path=None):
         self.tajweed = sqlite3.connect(os.path.join(ROOT, "feature/tajweed/src/main/assets/tajweed.db"))
@@ -281,6 +351,7 @@ def render_page(data, page, images_dir):
 
     split_overlaps(entries)
     assign_runs(entries, anchors)
+    rows = stroke_rows(os.path.join(images_dir, f"page{page:03d}.png"), entries)
     for e in entries:
         x1, y1, x2, y2 = e["x1"], e["y1"], e["x2"], e["y2"]
         w, h = x2 - x1, y2 - y1
@@ -288,6 +359,8 @@ def render_page(data, page, images_dir):
         # the page script sets the words of a run side by side and moves the highlight with its word
         geo = f'data-x1="{e["dx1"]:.1f}" data-x2="{e["dx2"]:.1f}" data-run="{e["run"]}" data-ln="{e["line"]}" y="{cy:.1f}"'
         geo += (' data-er="1"' if e["edges"][0] else "") + (' data-el="1"' if e["edges"][1] else "")
+        if e["line"] in rows:
+            geo += f' data-sr="{rows[e["line"]]:.1f}"'
         if e["nid"]:
             fill = ATTR_FILL if data.name_info[e["nid"]]["kind"] == "attribute" else NAME_FILL
             key = f"n{page}-{len(names_rects)}"
@@ -428,12 +501,15 @@ function sameDrawing(full, reduced) {
 // the page font size; the room (em) added between two words before a run is stretched further.
 const FONT_QUANTILE = 0.25, MIN_STRETCH = 0.6, MAX_STRETCH = 1.06;
 const MAX_EXTRA_GAP = 0.3, LAST_RESORT_STRETCH = 1.45;
+// Height (em) of the middle of the joining strokes above the baseline of the Uthmanic font, as
+// measured by audit_baselines.py (the ink peak of a rendered line against its baseline).
+const STROKE_EM = 0.0923;
 function layoutPage(svg) {
   // words whose mark cannot be coloured on its own are shown complete, with the cluster coloured
   for (const top of Array.from(svg.querySelectorAll('text.top'))) {
     const under = top.previousElementSibling, fb = top.nextElementSibling;
     if (sameDrawing(under.textContent, top.textContent)) { fb.remove(); continue; }
-    for (const name of ['data-x1', 'data-x2', 'data-run', 'data-ln', 'data-er', 'data-el', 'data-nm']) if (under.hasAttribute(name)) fb.setAttribute(name, under.getAttribute(name));
+    for (const name of ['data-x1', 'data-x2', 'data-run', 'data-ln', 'data-sr', 'data-er', 'data-el', 'data-nm']) if (under.hasAttribute(name)) fb.setAttribute(name, under.getAttribute(name));
     fb.classList.remove('fb');
     under.remove(); top.remove();
     document.body.dataset.fallbacks = (+(document.body.dataset.fallbacks || 0) + 1);
@@ -468,10 +544,12 @@ function layoutPage(svg) {
   let total = 0, seen = 0, ps = sorted[0].ratio;
   for (const r of sorted) total += r.nat;
   for (const r of sorted) { seen += r.nat; ps = r.ratio; if (seen >= total * FONT_QUANTILE) break; }
-  // The box of a word on the page is the box of its ink, so centring the ink of the text in it
-  // tells where the baseline of the word is. The text font does not draw the marks at the height
-  // the calligrapher does (a kasratan hangs lower, stacked marks rise higher), which lifts or drops
-  // single words; all the words of a line are therefore put on one baseline, the median of theirs.
+  // All the words of a line are put on one baseline: the one of the line in the page image, whose
+  // row of joining strokes was measured (data-sr); in the text font these strokes are STROKE_EM
+  // above the baseline. Centring the ink of every word in its own box does not do: the text font
+  // does not draw the marks at the height the calligrapher does (a kasratan hangs lower, stacked
+  // marks rise higher), which lifts or drops single words, and whole lines by a few pixels. It only
+  // serves, as the median of the line, when the row could not be measured.
   const lines = new Map();
   for (const r of list) for (const d of r.words) {
     d.base = d.cy + (d.asc - d.desc) / 2 * ps;
@@ -481,7 +559,8 @@ function layoutPage(svg) {
   for (const words of lines.values()) {
     const bases = words.map(d => d.base).sort((a, b) => a - b);
     const m = bases.length >> 1;
-    const base = bases.length % 2 ? bases[m] : (bases[m - 1] + bases[m]) / 2;
+    let base = bases.length % 2 ? bases[m] : (bases[m - 1] + bases[m]) / 2;
+    if (words[0].t.dataset.sr) base = +words[0].t.dataset.sr + STROKE_EM * 100 * ps;
     for (const d of words) d.base = base;
   }
   for (const r of list) {

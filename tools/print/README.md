@@ -44,10 +44,28 @@ python tools/print/gen_mushaf.py --pages <dir with page001.png> --fonts <dir wit
   run is stretched further). The page font size is the box/text ratio below which lies a quarter of
   the text, so only the densest runs are squeezed. The highlight of a divine name moves with its
   word.
-- Vertically, centring the ink of a word in its box tells where its baseline is; all the words of
-  a line are put on the median of these baselines. (The text font does not draw the marks at the
-  height the calligrapher does, so words centred one by one were lifted above the line or dropped
-  below it.)
+- Vertically, all the words of a line are put on the baseline of that line in the page image
+  (`stroke_rows`): the row with the most ink in the boxes of its words, i.e. the strokes that join
+  the letters, checked against the regular grid the lines of a page are on. In the text font these
+  strokes are 0.0923 em above the baseline (`STROKE_EM`). Centring the ink of each word in its box
+  does not do: the font does not draw the marks at the height the calligrapher does, which lifted
+  or dropped single words, and whole lines by a few pixels. Needs Pillow.
+
+## Checking the baselines
+
+`audit_baselines.py` renders every page the way the generator does (words only) and compares, line
+by line, the row of the ink peak in the rendering with the one in the page image (needs numpy and
+Pillow):
+
+```
+python -X utf8 tools/print/audit_baselines.py --pages <pages dir> --fonts <fonts dir> [--out audit.json]
+```
+
+Over the 8,803 lines of the mushaf the difference is at most 2 px (of 1260) for all but 36 lines
+and never more than 4.4 px; the largest ones are lines next to a sura header, where the peak of
+the page image is ambiguous. The per-word figures it prints are only a hint: a word the
+calligrapher draws with a long sweeping noon or ya has its ink peak elsewhere than the same word
+in the text font, without being off the line.
 - Where the boxes of two neighbouring words overlap (the calligrapher lets a letter reach over the
   next word), the overlap is split in the middle before the run is measured.
 - Colours only change between glyph clusters (a letter with its marks), otherwise the browser

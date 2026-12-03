@@ -48,8 +48,10 @@ import dev.zacsweers.metro.SingleIn
 import dev.zacsweers.metro.binding
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.nio.ByteBuffer
 import java.util.Collections
 import java.util.TreeMap
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -93,7 +95,10 @@ class TajweedDrawHelper @Inject constructor(
   private class Run(val markRight: Boolean, val markLeft: Boolean)
 
   /** [runs] is the run of each word: see [runsOf]. */
-  private class PageData(val words: List<Pair<GlyphRect, TajweedWord>>, val runs: List<Run>)
+  private class PageData(val words: List<Pair<GlyphRect, TajweedWord>>, val runs: List<Run>) {
+    /** Row of the baseline of each line in the page image, measured once: see [strokeRows]. */
+    @Volatile var strokeRows: Map<Int, Float>? = null
+  }
 
   private data class OverlayKey(
     val page: Int,
@@ -309,7 +314,10 @@ class TajweedDrawHelper @Inject constructor(
 
     // 1. cover the ink of every word with the page background: the page's alpha channel is the ink
     //    mask, painted with the background colour (or a shader of the background drawable)
-    val inkMask = pageBitmap.extractAlpha()
+    val alpha = pageBitmap.extractAlpha()
+    val ink = InkMask(alpha)
+    alpha.recycle()
+    val inkMask = ink.solid()
     val coverPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     val colorBackground = background?.drawable as? ColorDrawable
     if (background == null) {
@@ -338,6 +346,10 @@ class TajweedDrawHelper @Inject constructor(
       viewRect.offset(padX, padY)
       canvas.drawBitmap(inkMask, src, viewRect, coverPaint)
     }
+    val strokeRows = pageData.strokeRows ?: strokeRows(ink, pageData.words).also {
+      pageData.strokeRows = it
+      Log.i(TAG, "page ${key.page} width ${key.width}: baselines $it")
+    }
     inkMask.recycle()
 
     // 2. words, drawn with the Uthmanic font and tajweed colours
@@ -358,7 +370,14 @@ class TajweedDrawHelper @Inject constructor(
       measure(word, glyph, target, pageData.runs[index], textPaint, night)?.let { measured.add(it) }
     }
     if (measured.isNotEmpty()) {
-      val pageScale = layoutRuns(measured)
+      val point = FloatArray(2)
+      val strokeY = strokeRows.mapValues { (_, row) ->
+        point[0] = 0f
+        point[1] = row
+        matrix.mapPoints(point)
+        point[1] + padY
+      }
+      val pageScale = layoutRuns(measured, strokeY)
       for (item in measured) drawMeasured(canvas, item, pageScale, textPaint)
 
       // where the words are now, in page image pixels, for the helpers that draw on words
@@ -389,8 +408,9 @@ class TajweedDrawHelper @Inject constructor(
    * together: one stretch for the whole run, kept within narrow limits, and the room that is left
    * goes between the words and next to the ayah marker or pause mark at an end of the run (never at
    * the end of the line). Sets where each word is drawn and returns the scale of the page font.
+   * [strokeY] is where the baseline strokes of each line are in the page image, in view pixels.
    */
-  private fun layoutRuns(measured: List<MeasuredWord>): Float {
+  private fun layoutRuns(measured: List<MeasuredWord>, strokeY: Map<Int, Float>): Float {
     class Group(val run: Run, val words: List<MeasuredWord>) {
       val box = words.sumOf { it.target.width().toDouble() }.toFloat()
       val ink = words.sumOf { it.inkBounds.width().toDouble() }.toFloat()
@@ -439,18 +459,120 @@ class TajweedDrawHelper @Inject constructor(
       }
     }
 
-    // The box of a word on the page is the box of its ink, so centring the ink of the text in it
-    // tells where the baseline of the word is. The text font does not draw the marks at the height
-    // the calligrapher does (a kasratan hangs lower, stacked marks rise higher), which lifts or
-    // drops single words; all the words of a line are therefore put on one baseline, the median of
-    // theirs.
-    for (words in measured.groupBy { it.line }.values) {
-      val own = words.map { it.target.centerY() - pageScale * (it.inkBounds.top + it.inkBounds.bottom) / 2f }.sorted()
-      val middle = own.size / 2
-      val baseline = if (own.size % 2 == 1) own[middle] else (own[middle - 1] + own[middle]) / 2f
+    // All the words of a line are put on one baseline: the one of the line in the page image, whose
+    // row of joining strokes was measured; in the text font these strokes are STROKE_EM above the
+    // baseline. Centring the ink of every word in its own box does not do: the text font does not
+    // draw the marks at the height the calligrapher does (a kasratan hangs lower, stacked marks
+    // rise higher), which lifts or drops single words, and whole lines by a few pixels. It only
+    // serves, as the median of the line, when the row could not be measured.
+    for ((line, words) in measured.groupBy { it.line }) {
+      val stroke = strokeY[line]
+      val baseline = if (stroke != null) {
+        stroke + STROKE_EM * BASE_TEXT_SIZE * pageScale
+      } else {
+        median(words.map { it.target.centerY() - pageScale * (it.inkBounds.top + it.inkBounds.bottom) / 2f })
+      }
       for (word in words) word.baseline = baseline
     }
     return pageScale
+  }
+
+  private fun median(values: List<Float>): Float {
+    val sorted = values.sorted()
+    val middle = sorted.size / 2
+    return if (sorted.size % 2 == 1) sorted[middle] else (sorted[middle - 1] + sorted[middle]) / 2f
+  }
+
+  /**
+   * Row of the baseline strokes of each line in the page image, by line number.
+   *
+   * The baseline of a line of Arabic text is the row with the most ink: the strokes that join the
+   * letters. It is measured in the boxes of the words of the line. In the mushaf the lines of a
+   * page are evenly spaced (the measured rows are within 1.5 px of a regular grid for 99 % of the
+   * lines of the 1260 px pages), which is used to catch a wrong peak, e.g. the frame of a sura
+   * header next to the line.
+   */
+  private fun strokeRows(inkMask: InkMask, words: List<Pair<GlyphRect, TajweedWord>>): Map<Int, Float> {
+    val width = inkMask.width
+    val height = inkMask.height
+    val stride = inkMask.stride
+    val pixels = inkMask.pixels
+    // the distances below are in pixels of a 1260 px wide page
+    val unit = width / REFERENCE_PAGE_WIDTH
+    val margin = (STROKE_MARGIN_PX * unit).toInt()
+    val reach = max(1, (PEAK_REACH_PX * unit).toInt())
+    val tolerance = GRID_TOLERANCE_PX * unit
+
+    class Profile(val top: Int, val ink: FloatArray)
+    val profiles = TreeMap<Int, Profile>()
+    for ((line, boxes) in words.groupBy({ it.first.line }, { it.first.bounds })) {
+      val top = max(0, boxes.minOf { it.top }.toInt() - margin)
+      val bottom = min(height, boxes.maxOf { it.bottom }.toInt() + margin)
+      if (bottom <= top) continue
+      val ink = FloatArray(bottom - top)
+      for (box in boxes) {
+        val left = max(0, box.left.toInt())
+        val right = min(width, box.right.toInt())
+        for (y in top until bottom) {
+          var sum = 0
+          var index = y * stride + left
+          for (x in left until right) sum += pixels[index++].toInt() and 0xFF
+          ink[y - top] += sum.toFloat()
+        }
+      }
+      profiles[line] = Profile(top, ink)
+    }
+
+    val rows = TreeMap<Int, Float>()
+    for ((line, profile) in profiles) {
+      inkPeak(profile.ink, null, 0f, reach)?.let { rows[line] = profile.top + it }
+    }
+    if (rows.size >= 3) {
+      val lines = rows.keys.toList()
+      val steps = ArrayList<Float>()
+      for (i in lines.indices) {
+        for (j in i + 1 until lines.size) {
+          steps.add((rows.getValue(lines[j]) - rows.getValue(lines[i])) / (lines[j] - lines[i]))
+        }
+      }
+      val step = median(steps)
+      val first = median(lines.map { rows.getValue(it) - step * it })
+      for ((line, profile) in profiles) {
+        val expected = first + step * line
+        val measured = rows[line]
+        if (measured != null && abs(measured - expected) <= tolerance) continue
+        val peak = inkPeak(profile.ink, expected - profile.top, tolerance, reach)
+        rows[line] = if (peak != null && abs(profile.top + peak - expected) <= tolerance) profile.top + peak else expected
+      }
+    }
+    return rows
+  }
+
+  /**
+   * Row of the ink peak of a row profile: the centre of the rows next to the fullest row that hold
+   * at least 80 % of its ink. With [around], the fullest row is looked for within [window] of it.
+   */
+  private fun inkPeak(ink: FloatArray, around: Float?, window: Float, reach: Int): Float? {
+    var from = 0
+    var until = ink.size
+    if (around != null) {
+      from = max(0, (around - window).toInt())
+      until = min(ink.size, (around + window).toInt() + 2)
+    }
+    if (until <= from) return null
+    var centre = from
+    for (i in from until until) if (ink[i] > ink[centre]) centre = i
+    val top = ink[centre]
+    if (top <= 0f) return null
+    var weighted = 0.0
+    var total = 0.0
+    for (i in max(0, centre - reach) until min(ink.size, centre + reach + 1)) {
+      if (ink[i] >= 0.8f * top) {
+        weighted += i * ink[i].toDouble()
+        total += ink[i]
+      }
+    }
+    return (weighted / total).toFloat()
   }
 
   /**
@@ -472,6 +594,57 @@ class TajweedDrawHelper @Inject constructor(
       current.right = middle
     }
     return targets
+  }
+
+  /** The ink of the page image: its alpha channel, one byte per pixel in rows of [stride] bytes. */
+  private class InkMask(alpha: Bitmap) {
+    val width = alpha.width
+    val height = alpha.height
+    val stride = alpha.rowBytes
+    val pixels = ByteArray(stride * height).also { alpha.copyPixelsToBuffer(ByteBuffer.wrap(it)) }
+
+    /**
+     * The mask to erase the ink with. Painting the background through the plain alpha channel
+     * leaves the edge of every glyph behind: where the ink covers a pixel by half, the cover does
+     * too, and a quarter of the ink shows through. That outline was hidden while every word was
+     * drawn again on its own glyph, which is no longer the case. So the mask is made solid (any
+     * pixel with a quarter of ink or more is erased completely) and grown by one pixel.
+     */
+    fun solid(): Bitmap {
+      val result = Bitmap.createBitmap(width, height, Bitmap.Config.ALPHA_8)
+      val outStride = result.rowBytes
+      // strongest ink of each pixel and its left and right neighbours, made solid
+      val rows = ByteArray(width * height)
+      for (y in 0 until height) {
+        var index = y * stride
+        var previous = 0
+        var current = pixels[index].toInt() and 0xFF
+        for (x in 0 until width) {
+          val next = if (x + 1 < width) pixels[index + 1].toInt() and 0xFF else 0
+          val strongest = max(previous, max(current, next))
+          rows[y * width + x] = min(255, strongest * SOLID_GAIN).toByte()
+          previous = current
+          current = next
+          index++
+        }
+      }
+      // then of the pixels above and below
+      val out = ByteArray(outStride * height)
+      for (y in 0 until height) {
+        val above = if (y > 0) (y - 1) * width else y * width
+        val here = y * width
+        val below = if (y + 1 < height) (y + 1) * width else y * width
+        val target = y * outStride
+        for (x in 0 until width) {
+          val a = rows[above + x].toInt() and 0xFF
+          val b = rows[here + x].toInt() and 0xFF
+          val c = rows[below + x].toInt() and 0xFF
+          out[target + x] = max(a, max(b, c)).toByte()
+        }
+      }
+      result.copyPixelsFromBuffer(ByteBuffer.wrap(out))
+      return result
+    }
   }
 
   /** Glyphs repainted over the word in another colour (a mark coloured on its own). */
@@ -618,6 +791,19 @@ class TajweedDrawHelper @Inject constructor(
     /** Horizontal stretch of a run of words relative to the page font size. */
     private const val MIN_STRETCH = 0.6f
     private const val MAX_STRETCH = 1.06f
+    /**
+     * Height (em) of the middle of the joining strokes above the baseline of the Uthmanic font, as
+     * measured by tools/print/audit_baselines.py.
+     */
+    private const val STROKE_EM = 0.0923f
+    /** Measuring the baselines in the page image, in pixels of a page [REFERENCE_PAGE_WIDTH] wide. */
+    private const val REFERENCE_PAGE_WIDTH = 1260f
+    private const val STROKE_MARGIN_PX = 12f
+    private const val PEAK_REACH_PX = 6f
+    /** A measured baseline further than this from the regular grid of the page is not believed. */
+    private const val GRID_TOLERANCE_PX = 3f
+    /** Ink above 255 / this is erased completely: see [InkMask.solid]. */
+    private const val SOLID_GAIN = 4
     /** Room (in em) added between two words before the run is stretched beyond [MAX_STRETCH]. */
     private const val MAX_EXTRA_GAP = 0.3f
     private const val LAST_RESORT_STRETCH = 1.45f

@@ -64,8 +64,22 @@ quarter of the text of the page, so only the densest runs are squeezed.
 Vertically, centring the ink of a word in its glyph box tells where its baseline is, but the text
 font does not draw the marks at the height the calligrapher does (a kasratan hangs lower, stacked
 marks rise higher), so a word centred on its own could sit up to 17 px (of a 1260 px page) above
-or below its neighbours: «أُمَّةٖ» in 13:30. All the words of a line are put on one baseline, the
-median of theirs.
+or below its neighbours: «أُمَّةٖ» in 13:30. Putting the words of a line on the median of these
+baselines aligned them with each other, but on the pages measured (253-256) the lines were still
+about 5 px too high, between 0 and 11 px depending on the line.
+
+The baseline is therefore measured in the page image (`strokeRows`, `stroke_rows`): the row with
+the most ink in the boxes of the words of a line, i.e. the strokes that join the letters. The lines
+of a page are on a regular grid (within 1.5 px for 99 % of the 8,803 lines), which catches a wrong
+peak such as the frame of a sura header. All the words of the line are put on that row plus
+0.0923 em, the height of the joining strokes above the baseline of the Uthmanic font.
+`tools/print/audit_baselines.py` checks the result over the whole mushaf.
+
+Since the words are no longer drawn exactly on their glyphs, the app has to erase the original ink
+completely. Painting the background through the plain alpha channel of the page left the edge of
+every glyph behind (where the ink covers a pixel by half, so does the cover, and a quarter of the
+ink shows through): a faint outline of the old words around the new ones, plain to see in
+landscape. The mask is now made solid and grown by one pixel (`InkMask.solid`).
 
 A word is therefore not always exactly on its glyph rectangle. The app records where each word is
 drawn in `GlyphPlacements` (`common/glyphbounds`); the highlights of the divine names and the
