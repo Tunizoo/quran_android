@@ -37,6 +37,17 @@ TAG = re.compile(r"<rule class=([a-z_\-]+)>|</rule>")
 STRIP = re.compile("[ۖ-ۛ۝۞۩‌-‏]")
 
 
+# Words whose markup is broken in the source, by (sura, ayah, number of the word in the ayah):
+# 32:3 «ٱفۡتَرَىٰهُ» comes as «ٱفۡتَرَ&gt;ٮٰهُ», the rule of its madd lost and "&gt;" left in the text,
+# which the app then drew as Latin letters inside the word. Written as its twins are (10:38, 11:13…).
+SOURCE_FIXES = {
+    (32, 3, 3): "<rule class=ham_wasl>\u0671</rule>\u0641\u06e1\u062a\u064e\u0631\u064e"
+                "<rule class=madda_normal>\u066e\u0670</rule>\u0647\u064f",
+}
+# anything else than Arabic letters and marks and the joiners in the text of a word is a defect
+FOREIGN = re.compile("[^\u0600-\u06ff\u08a0-\u08ff\u200c\u200d]")
+
+
 def parse(markup):
     """Returns (plain text, [(start, end, rule)]) with nested rules flattened (outer known rule wins)."""
     text, spans, stack, pos = [], [], [], 0
@@ -209,7 +220,12 @@ def load_tajweed():
             for w in sorted(v["words"], key=lambda x: x["position"]):
                 if w.get("char_type_name") != "word":
                     continue
-                words.append(parse(w.get("text_uthmani_tajweed") or w.get("text_uthmani") or ""))
+                markup = w.get("text_uthmani_tajweed") or w.get("text_uthmani") or ""
+                markup = SOURCE_FIXES.get((s, a, len(words) + 1), markup)
+                word = parse(markup)
+                if FOREIGN.search(word[0]):
+                    sys.exit(f"{s}:{a} word {len(words) + 1}: foreign characters in {word[0]!r}; add it to SOURCE_FIXES")
+                words.append(word)
             verses[(s, a)] = words
     return verses
 

@@ -10,6 +10,11 @@ Regenerates src/main/assets/tajweed.db from the quran.com API word markup.
 Each word row stores the bare word text and its tajweed spans (char offsets + rule class) keyed by
 the glyph position in the madani page database, so the app can repaint exactly that word box.
 
+The markup of the source is broken for one word: 32:3 «ٱفۡتَرَىٰهُ» comes as «ٱفۡتَرَ&gt;ٮٰهُ» (the rule of
+its madd lost, `&gt;` left in the text), which the app drew as Latin letters inside the word up to
+database version 10. `SOURCE_FIXES` in `gen_tajweed.py` holds the right markup for it, and the
+script stops on any word whose text has something else than Arabic letters and marks.
+
 ## Tanween marks
 
 The letter carrying a tanween is pronounced normally; the rule (idgham in grey, ikhfa and iqlab in
