@@ -18,7 +18,7 @@
   <string name="memo_next_ayah">آیت</string>
   <string name="memo_reveal_all">سب</string>
   <string name="memo_hide_again">چھپائیں</string>
-  <string name="memo_tap_hint">کسی چھپی ہوئی آیت کو ظاہر کرنے کے لیے اس پر ٹیپ کریں۔</string>
+  <string name="memo_tap_hint">کسی چھپی ہوئی آیت پر ٹیپ کریں تو وہ اور صفحے پر اس سے پہلے کی آیات ظاہر ہو جائیں گی۔</string>
   <string name="memo_completed">آپ نے پورا حصہ ظاہر کر دیا۔ کیسا رہا؟</string>
   <string name="memo_rate_prompt">مکمل ہونے پر اپنے حفظ کی درجہ بندی کریں:</string>
   <string name="memo_grade_again">دوبارہ</string>

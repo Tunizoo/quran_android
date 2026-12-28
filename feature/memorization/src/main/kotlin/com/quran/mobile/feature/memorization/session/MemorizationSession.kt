@@ -38,7 +38,7 @@ data class MemorizationSessionState(
   /** Keep the first word of every ayah visible as a hint. */
   val hint: Boolean = true,
   val cursor: RevealCursor = RevealCursor(0, 0),
-  /** Ayahs (global ayah ids) revealed by tapping one of their words. */
+  /** Ayahs (global ayah ids) revealed by a tap: the tapped one and those before it on its page. */
   val peekedAyahs: Set<Int> = emptySet(),
   /** Set once the cursor has passed the last word of the portion. */
   val completed: Boolean = false
@@ -137,11 +137,29 @@ class MemorizationSession @Inject constructor(
     notifyChanged()
   }
 
-  /** Reveals the whole ayah of the tapped word without moving the cursor. */
-  fun peekAyah(position: GlyphPosition) {
-    val ayahId = quranInfoProvider().getAyahId(position.sura, position.ayah)
-    _state.update { it.copy(peekedAyahs = it.peekedAyahs + ayahId) }
+  /**
+   * Reveals the whole ayah of the word tapped on [page] and the ayahs of the portion before it on
+   * that page, without moving the cursor: whoever recites a page from its top and taps where they
+   * stand wants to check everything up to there. Ayahs of earlier pages stay as they are.
+   */
+  fun peekAyah(position: GlyphPosition, page: Int) {
+    val quranInfo = quranInfoProvider()
+    val ayahId = quranInfo.getAyahId(position.sura, position.ayah)
+    val bounds = quranInfo.getPageBounds(page)
+    // an ayah that began on the page before is itself the first one here
+    val firstOnPage = minOf(quranInfo.getAyahId(bounds[0], bounds[1]), ayahId)
+    _state.update {
+      val peeked = it.peekedAyahs + (maxOf(firstOnPage, it.startAyahId)..ayahId)
+      it.copy(peekedAyahs = peeked, completed = it.completed || allRevealed(it, peeked))
+    }
     notifyChanged()
+  }
+
+  /** Whether every ayah of the portion is behind the cursor or in [peeked]. */
+  private fun allRevealed(state: MemorizationSessionState, peeked: Set<Int>): Boolean {
+    val cursor = state.cursor
+    val behindCursor = if (cursor.position == Int.MAX_VALUE) cursor.ayahId else cursor.ayahId - 1
+    return (maxOf(behindCursor + 1, state.startAyahId)..state.endAyahId).all { it in peeked }
   }
 
   /** Whether the glyph at [position] is covered in [state]. */

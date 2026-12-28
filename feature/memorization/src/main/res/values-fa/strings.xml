@@ -18,7 +18,7 @@
   <string name="memo_next_ayah">آیه</string>
   <string name="memo_reveal_all">همه</string>
   <string name="memo_hide_again">پنهان کردن</string>
-  <string name="memo_tap_hint">برای آشکار شدن یک آیهٔ پنهان روی آن بزنید.</string>
+  <string name="memo_tap_hint">روی یک آیهٔ پنهان بزنید تا آن آیه و آیه‌های پیش از آن در صفحه آشکار شوند.</string>
   <string name="memo_completed">همهٔ بخش را آشکار کردید. چطور بود؟</string>
   <string name="memo_rate_prompt">پس از پایان، حفظ خود را ارزیابی کنید:</string>
   <string name="memo_grade_again">دوباره</string>

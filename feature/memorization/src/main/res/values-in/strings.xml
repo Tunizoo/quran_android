@@ -18,7 +18,7 @@
   <string name="memo_next_ayah">Ayat</string>
   <string name="memo_reveal_all">Semua</string>
   <string name="memo_hide_again">Sembunyikan</string>
-  <string name="memo_tap_hint">Ketuk ayat yang tertutup untuk menampilkannya.</string>
+  <string name="memo_tap_hint">Ketuk ayat yang tertutup untuk menampilkannya beserta ayat-ayat sebelumnya di halaman itu.</string>
   <string name="memo_completed">Anda telah membuka seluruh bagian. Bagaimana hasilnya?</string>
   <string name="memo_rate_prompt">Nilai hafalan Anda setelah selesai:</string>
   <string name="memo_grade_again">Ulangi</string>
